@@ -48,8 +48,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Kembali ke halaman muka server (daftar semua layanan adua.my.id) */}
             <a
               href="https://server.adua.my.id"
-              title="Kembali ke halaman muka server.adua.my.id"
-              aria-label="Kembali ke halaman muka server"
+              title="Kembali ke Server adua (server.adua.my.id)"
+              aria-label="Kembali ke Server adua"
               className="w-9 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors shrink-0"
             >
               <Home className="w-4 h-4" />
