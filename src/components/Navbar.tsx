@@ -11,6 +11,7 @@ import {
   BarChart3,
   Layers,
   Newspaper,
+  Home,
 } from 'lucide-react';
 import { GoldData, AIPrediction } from '../types/gold';
 
@@ -44,6 +45,15 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center justify-between h-16 gap-3">
           {/* Brand Logo & Source */}
           <div className="flex items-center gap-3">
+            {/* Kembali ke halaman muka server (daftar semua layanan adua.my.id) */}
+            <a
+              href="https://server.adua.my.id"
+              title="Kembali ke halaman muka server.adua.my.id"
+              aria-label="Kembali ke halaman muka server"
+              className="w-9 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors shrink-0"
+            >
+              <Home className="w-4 h-4" />
+            </a>
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-700 p-0.5 shadow-lg shadow-amber-500/20 flex items-center justify-center">
               <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
                 <span className="text-amber-400 font-extrabold text-lg tracking-tight font-mono">AU</span>
