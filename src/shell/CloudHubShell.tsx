@@ -11,7 +11,7 @@ export const SERVICES = [
   { id: 'ai-chat', name: 'AI Chat', url: 'https://aichat.adua.my.id', icon: MessageSquare, color: 'text-indigo-400' },
   { id: 'nas-player', name: 'NAS Player', url: 'https://play.adua.my.id', icon: Music, color: 'text-cyan-400' },
   { id: 'emas-tracker', name: 'Emas Tracker', url: 'https://emas-tracker-app.vercel.app', icon: TrendingUp, color: 'text-amber-400' },
-  { id: 'explorer', name: 'Explorer', url: 'https://explorer.adua.my.id', icon: FolderOpen, color: 'text-sky-400' },
+  { id: 'explorer', name: 'Explorer', url: 'https://file-explorer.adua.my.id', icon: FolderOpen, color: 'text-sky-400' },
 ] as const;
 
 const KEY = 'cloudhub:sidebar-collapsed';
