@@ -1,18 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, Menu, MessageSquare, Music, PanelLeftClose, PanelLeftOpen, Server, TrendingUp, X } from 'lucide-react';
+import { Menu, PanelLeftClose, PanelLeftOpen, Server, X } from 'lucide-react';
+import { HubPanels, HubRail, SERVICES, type ServiceId } from '../hubkit/HubPanels';
+import { HUB_URL } from '../hubkit/hubData';
+import type { HubStorage } from '../hubkit/hubData';
+import '../hubkit/hubkit.css';
 
-// Kerangka halaman CloudHub (sama dengan halaman muka server.adua.my.id):
-// sidebar kiri gelap dengan logo CloudHub di atas, menu milik servis di
-// tengah, pintasan ke semua layanan di bawah; bisa dilipat jadi rel ikon.
+// Kerangka halaman CloudHub, mengikuti sidebar halaman muka server.adua.my.id:
+// logo CloudHub di atas, menu milik servis, lalu Layanan Aktif, Penyimpanan
+// dan Uptime 24 jam (hubkit/). Bisa dilipat jadi rel ikon.
 
-export const HUB_URL = 'https://server.adua.my.id';
-
-export const SERVICES = [
-  { id: 'ai-chat', name: 'AI Chat', url: 'https://aichat.adua.my.id', icon: MessageSquare, color: 'text-indigo-400' },
-  { id: 'nas-player', name: 'NAS Player', url: 'https://play.adua.my.id', icon: Music, color: 'text-cyan-400' },
-  { id: 'emas-tracker', name: 'Emas Tracker', url: 'https://emas-tracker-app.vercel.app', icon: TrendingUp, color: 'text-amber-400' },
-  { id: 'explorer', name: 'Explorer', url: 'https://file-explorer.adua.my.id', icon: FolderOpen, color: 'text-sky-400' },
-] as const;
+export { HUB_URL, SERVICES };
 
 const KEY = 'cloudhub:sidebar-collapsed';
 
@@ -35,14 +32,17 @@ export function HubLogo({ subtitle, compact }: { subtitle: string; compact?: boo
 const iconBtn = 'p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800';
 
 type Props = {
-  serviceId: (typeof SERVICES)[number]['id'];
+  serviceId: ServiceId;
   subtitle: string;
   // Menu milik servis; `collapsed` = sedang tampil sebagai rel ikon.
   sidebar: (collapsed: boolean) => React.ReactNode;
+  // Angka penyimpanan langsung (Explorer); default dari server.adua.my.id.
+  storage?: HubStorage | null;
+  onStorageClick?: (e: React.MouseEvent) => void;
   children: React.ReactNode;
 };
 
-export function CloudHubShell({ serviceId, subtitle, sidebar, children }: Props) {
+export function CloudHubShell({ serviceId, subtitle, sidebar, storage, onStorageClick, children }: Props) {
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(KEY) === '1';
@@ -58,41 +58,6 @@ export function CloudHubShell({ serviceId, subtitle, sidebar, children }: Props)
       // abaikan
     }
   }, [collapsed]);
-
-  const services = (rail: boolean) => (
-    <div className={rail ? 'flex flex-col items-center gap-1.5' : 'px-2 pb-3'}>
-      {!rail && <div className="px-3 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Layanan</div>}
-      {SERVICES.map((s) => {
-        const active = s.id === serviceId;
-        const Icon = s.icon;
-        return rail ? (
-          <a
-            key={s.id}
-            href={s.url}
-            title={s.name}
-            aria-label={s.name}
-            className={`w-9 h-9 rounded-lg border flex items-center justify-center ${
-              active ? 'bg-slate-800 border-slate-600' : 'bg-slate-900 border-slate-800 hover:border-slate-600'
-            }`}
-          >
-            <Icon className={`w-4 h-4 ${s.color}`} />
-          </a>
-        ) : (
-          <a
-            key={s.id}
-            href={s.url}
-            aria-current={active ? 'page' : undefined}
-            className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
-              active ? 'bg-slate-800/80 text-white font-medium' : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
-            }`}
-          >
-            <Icon className={`w-4 h-4 ${s.color}`} />
-            {s.name}
-          </a>
-        );
-      })}
-    </div>
-  );
 
   const full = (desktop: boolean) => (
     <div className="flex flex-col h-full">
@@ -111,11 +76,16 @@ export function CloudHubShell({ serviceId, subtitle, sidebar, children }: Props)
       {/* Di laci mobile, memilih menu langsung menutup laci. */}
       <div
         className="flex-1 overflow-y-auto"
-        onClick={(e) => !desktop && (e.target as HTMLElement).closest('button, a') && setDrawer(false)}
+        onClick={(e) => {
+          const t = (e.target as HTMLElement).closest('button, a');
+          if (!desktop && t && !t.closest('.hk-head')) setDrawer(false);
+        }}
       >
         {sidebar(false)}
+        <div className="border-t border-slate-800/90 mt-1">
+          <HubPanels current={serviceId} storage={storage} onStorageClick={onStorageClick} />
+        </div>
       </div>
-      <div className="border-t border-slate-800/90">{services(false)}</div>
     </div>
   );
 
@@ -126,9 +96,11 @@ export function CloudHubShell({ serviceId, subtitle, sidebar, children }: Props)
       <button type="button" onClick={() => setCollapsed(false)} title="Buka sidebar" aria-label="Buka sidebar" className={iconBtn}>
         <PanelLeftOpen className="w-4 h-4" />
       </button>
-      <div className="flex-1 overflow-y-auto flex flex-col items-center gap-1.5 pt-1">{sidebar(true)}</div>
-      <div className="w-8 border-t border-slate-800 my-1" />
-      {services(true)}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center gap-1.5 pt-1 w-full">
+        {sidebar(true)}
+        <div className="w-8 border-t border-slate-800 my-2 shrink-0" />
+        <HubRail current={serviceId} storage={storage} onExpand={() => setCollapsed(false)} />
+      </div>
     </div>
   );
 
