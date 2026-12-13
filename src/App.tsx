@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Coins, Edit3, ExternalLink, RefreshCw } from 'lucide-react';
 import { GoldData, AIPrediction, BullionItem, PredictionMeta } from './types/gold';
-import { Navbar } from './components/Navbar';
+import { Navbar, TABS } from './components/Navbar';
+import { CloudHubShell } from './shell/CloudHubShell.tsx';
 import { HeroMetricCard } from './components/HeroMetricCard';
 import { GoldChart } from './components/GoldChart';
 import { BullionTable } from './components/BullionTable';
@@ -117,10 +118,75 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Menu halaman di sidebar CloudHub (rel ikon saat dilipat).
+  const sidebar = (collapsed: boolean) =>
+    collapsed ? (
+      <>
+        {TABS.map((t) => {
+          const Icon = t.icon;
+          const on = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              title={t.label}
+              aria-label={t.label}
+              className={`w-9 h-9 rounded-lg border flex items-center justify-center ${
+                on ? 'bg-amber-500/15 border-amber-500/40' : 'bg-slate-900 border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              <Icon className={`w-4 h-4 ${on ? 'text-amber-400' : 'text-slate-400'}`} />
+            </button>
+          );
+        })}
+      </>
+    ) : (
+      <div className="py-3">
+        <div className="px-5 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Menu</div>
+        <nav className="px-2 space-y-0.5" aria-label="Menu Emas Tracker">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const on = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                aria-current={on ? 'page' : undefined}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                  on ? 'bg-amber-500/15 text-amber-200 font-medium' : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${on ? 'text-amber-400' : 'text-slate-500'}`} />
+                {t.label}
+              </button>
+            );
+          })}
+        </nav>
+        {data && (
+          <div className="mx-2 mt-4 p-3 rounded-xl border border-slate-800 bg-slate-900/50 text-[11px] text-slate-400 space-y-1">
+            <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-400">
+              <Coins className="w-3.5 h-3.5 text-amber-400" /> Sumber harga
+            </div>
+            <div className={data.isEstimate ? 'text-rose-300 font-semibold' : 'text-emerald-300 font-semibold'}>
+              {data.isEstimate ? 'Estimasi' : 'Harga resmi'}
+            </div>
+            <div className="text-slate-500">{data.lastUpdated}</div>
+          </div>
+        )}
+      </div>
+    );
+  const shell = (children: React.ReactNode) => (
+    <CloudHubShell serviceId="emas-tracker" subtitle="Emas Tracker · adua.my.id" sidebar={sidebar}>
+      {children}
+    </CloudHubShell>
+  );
+
   // ---------- layar muat / error (setelah semua hook) ----------
   if (!data) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+    return shell(
+      <div className="min-h-[calc(100vh-57px)] lg:min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
         {loadError ? (
           <div className="max-w-md rounded-2xl border border-rose-500/30 bg-slate-900 p-6 text-center space-y-3">
             <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
@@ -173,8 +239,8 @@ export default function App() {
     />
   );
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500/30 selection:text-amber-200">
+  return shell(
+    <div className="min-h-[calc(100vh-57px)] lg:min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500/30 selection:text-amber-200">
       {toastMsg && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-slate-900 border border-amber-500/40 text-amber-300 text-xs px-4 py-2.5 rounded-xl shadow-2xl animate-in slide-in-from-bottom-3 duration-200">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -219,8 +285,6 @@ export default function App() {
 
       <Navbar
         data={data}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
         onRefresh={() => fetchGoldData(false)}
         isLoading={isLoading}
         onExportExcel={() => setIsExportModalOpen(true)}
