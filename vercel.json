@@ -1,4 +1,12 @@
 {
   "functions": { "api/gold.ts": { "maxDuration": 30 } },
-  "crons": [{ "path": "/api/gold?action=refresh", "schedule": "30 1 * * *" }]
+  "crons": [{ "path": "/api/gold?action=refresh", "schedule": "30 1 * * *" }],
+  "redirects": [
+    {
+      "source": "/((?!api/).*)",
+      "has": [{ "type": "host", "value": "emas-tracker-app.vercel.app" }],
+      "destination": "https://emas.adua.my.id/$1",
+      "permanent": false
+    }
+  ]
 }

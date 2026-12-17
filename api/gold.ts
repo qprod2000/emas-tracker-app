@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { neon } from '@neondatabase/serverless';
 import { GoogleGenAI } from '@google/genai';
+import { verifyAccess } from './_access.js';
 
 // ---------- konstanta ----------
 const OZ_TO_GRAM = 31.1034768;
@@ -591,6 +592,13 @@ Balas JSON murni: {"summary": "2-3 kalimat", "keyDrivers": ["3 poin berbasis dat
 // ---------- handler ----------
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = String(req.query.action || 'data');
+  // Semua aksi butuh login Cloudflare Access (emas.adua.my.id), kecuali
+  // "refresh" untuk cron harian: tanpa force, aksi itu tidak mengambil ulang
+  // data yang masih baru, jadi aman dipanggil tanpa login.
+  if (action !== 'refresh') {
+    const auth = await verifyAccess(String(req.headers['cf-access-jwt-assertion'] || '') || undefined);
+    if (!auth.ok) return res.status(auth.status).json({ success: false, error: auth.error });
+  }
   try {
     const sql = getSql();
     await ensureSchema(sql);
