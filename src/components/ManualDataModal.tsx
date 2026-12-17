@@ -10,19 +10,10 @@ interface ManualDataModalProps {
   onSaved: () => void;
 }
 
-const TOKEN_KEY = 'goldAdminToken';
-
 export const ManualDataModal: React.FC<ManualDataModalProps> = ({ isOpen, onClose, data, onSaved }) => {
   const [buy, setBuy] = useState('');
   const [buyback, setBuyback] = useState('');
   const [day, setDay] = useState('');
-  const [token, setToken] = useState(() => {
-    try {
-      return sessionStorage.getItem(TOKEN_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,8 +21,9 @@ export const ManualDataModal: React.FC<ManualDataModalProps> = ({ isOpen, onClos
 
   const submit = async () => {
     setError(null);
-    const buyN = buy.trim() ? Number(buy) : null;
-    const sellN = buyback.trim() ? Number(buyback) : null;
+    const digits = (v: string) => v.replace(/\D/g, '');
+    const buyN = digits(buy) ? Number(digits(buy)) : null;
+    const sellN = digits(buyback) ? Number(digits(buyback)) : null;
     if (buyN == null && sellN == null) {
       setError('Isi harga beli dan/atau harga buyback.');
       return;
@@ -40,24 +32,15 @@ export const ManualDataModal: React.FC<ManualDataModalProps> = ({ isOpen, onClos
       setError('Harga harus berupa angka.');
       return;
     }
-    if (!token.trim()) {
-      setError('Token admin wajib diisi.');
-      return;
-    }
     setSaving(true);
     try {
       const res = await fetch('/api/gold?action=manual', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-token': token.trim() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ buy: buyN, buyback: sellN, day: day || undefined }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) throw new Error(json?.error || `HTTP ${res.status}`);
-      try {
-        sessionStorage.setItem(TOKEN_KEY, token.trim());
-      } catch {
-        /* abaikan */
-      }
       setBuy('');
       setBuyback('');
       setDay('');
@@ -128,17 +111,10 @@ export const ManualDataModal: React.FC<ManualDataModalProps> = ({ isOpen, onClos
             <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={inputCls} />
           </div>
 
-          <div>
-            <label className="text-slate-400 font-semibold block mb-1">Token admin:</label>
-            <input
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              className={inputCls}
-            />
-            <p className="text-[10px] text-slate-500 mt-1">Hanya diingat selama tab ini terbuka.</p>
-          </div>
+          <p className="text-[10px] text-slate-500">
+            Salin dari logammulia.com (Harga Emas Hari Ini dan Harga Buyback). Angka dicek terhadap harga emas dunia
+            dan dipakai semua member.
+          </p>
 
           {error && (
             <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-300">{error}</p>

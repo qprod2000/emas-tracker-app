@@ -109,5 +109,6 @@ export interface GoldData {
     ubsDay: string | null;
     antamBuybackEstimate: boolean;
     stale: boolean;
+    adjusted?: boolean;
   };
 }

@@ -73,6 +73,7 @@ async function ensureSchema(sql: Sql) {
     value jsonb NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
   )`;
+  await sql`ALTER TABLE antam_prices ADD COLUMN IF NOT EXISTS entered_by text`;
   // migrasi dari versi 1 (kolom antam_buy/antam_buyback di gold_prices), aman bila kolom tidak ada
   try {
     await sql`INSERT INTO antam_prices (day, buy, buyback, origin)
@@ -176,11 +177,30 @@ async function refreshBullion(sql: Sql, antamRows: any[]) {
   return { errors };
 }
 
+/**
+ * Sumber komunitas berhenti memberi data sejak 23 Okt 2026 (scraper hulunya ditolak). Agar setiap buka
+ * halaman tidak menunggu sumber yang mati, kegagalan dicatat dan percobaan berikutnya ditunda 6 jam.
+ */
+const SOURCE_RETRY_MS = 6 * 3600 * 1000;
+const SOURCE_DOWN = 'Sumber harian Antam (API komunitas) sedang tidak memberi data; harga diestimasi dari harga emas dunia × kurs.';
+
 async function refreshAntam(sql: Sql, force: boolean) {
   if (!force) {
     const a = await sql`SELECT extract(epoch from (now() - max(fetched_at))) AS age FROM antam_prices WHERE origin = 'logammulia'`;
     if (a[0]?.age != null && Number(a[0].age) < 2 * 3600) return { skipped: true as const };
+    const f = await sql`SELECT extract(epoch from (now() - updated_at)) AS age FROM gold_settings WHERE key = 'antam_source_fail'`;
+    if (f.length && Number(f[0].age) * 1000 < SOURCE_RETRY_MS) throw new Error(SOURCE_DOWN);
   }
+  try {
+    return await refreshAntamNow(sql);
+  } catch (e) {
+    await sql`INSERT INTO gold_settings (key, value) VALUES ('antam_source_fail', ${JSON.stringify({ error: errMsg(e) })}::jsonb)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`.catch(() => {});
+    throw new Error(SOURCE_DOWN);
+  }
+}
+
+async function refreshAntamNow(sql: Sql) {
   const j = await fetchJson(`${ANTAM_API}/api/prices/logammulia`, 7000);
   const all: any[] = j?.data || [];
   const rows = all.filter(okAntam);
@@ -192,6 +212,7 @@ async function refreshAntam(sql: Sql, force: boolean) {
     ON CONFLICT (day) DO UPDATE SET buy = EXCLUDED.buy, fetched_at = now()
     WHERE antam_prices.origin <> 'manual'`;
   const bullion = await refreshBullion(sql, all);
+  await sql`DELETE FROM gold_settings WHERE key = 'antam_source_fail'`;
   return { skipped: false as const, day: p.recordedDate as string, buy, bullionErrors: bullion.errors };
 }
 
@@ -306,17 +327,32 @@ async function loadRows(sql: Sql, limit: number): Promise<Row[]> {
   return rows as unknown as Row[];
 }
 
+const median = (xs: number[]) => {
+  const a = [...xs].sort((x, y) => x - y);
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+};
+
+/**
+ * Premi = median (harga beli Antam ÷ spot) dari ≤30 hari data resmi terakhir; satu hari saja terlalu berisik.
+ * Rasio buyback = median (buyback ÷ beli) dari ≤20 pasangan terakhir (input manual).
+ */
 function calibrate(rows: Row[]): Cal {
-  let premium = DEFAULT_PREMIUM, premiumDay: string | null = null, buybackRatio = DEFAULT_BUYBACK_RATIO;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const r = rows[i];
-    if (r.antam_buy && r.base_idr_gram) { premium = r.antam_buy / r.base_idr_gram; premiumDay = r.day; break; }
-  }
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const r = rows[i];
-    if (r.antam_buy && r.antam_buyback) { buybackRatio = r.antam_buyback / r.antam_buy; break; }
-  }
-  return { premium, premiumDay, buybackRatio };
+  const prem = rows
+    .filter((r) => r.antam_buy && r.base_idr_gram)
+    .map((r) => ({ day: r.day, x: r.antam_buy! / r.base_idr_gram! }))
+    .filter((p) => p.x > 0.95 && p.x < 1.25)
+    .slice(-30);
+  const bb = rows
+    .filter((r) => r.antam_buy && r.antam_buyback)
+    .map((r) => r.antam_buyback! / r.antam_buy!)
+    .filter((x) => x > 0.8 && x < 0.995)
+    .slice(-20);
+  return {
+    premium: prem.length ? median(prem.map((p) => p.x)) : DEFAULT_PREMIUM,
+    premiumDay: prem.length ? prem[prem.length - 1].day : null,
+    buybackRatio: bb.length ? median(bb) : DEFAULT_BUYBACK_RATIO,
+  };
 }
 
 function buildSeries(rows: Row[], cal: Cal) {
@@ -369,18 +405,39 @@ function formatDay(day: string): string {
   });
 }
 
-function buildBullion(snap: BullionSnap | null, perGramBuyback: number, antamBuybackEstimate: boolean) {
+/**
+ * Tabel gramasi. Bila snapshot sudah basi (sumber mati), harga disesuaikan:
+ * Antam × (harga beli 1 g sekarang ÷ harga 1 g di snapshot); Galeri 24/UBS × (spot sekarang ÷ spot hari snapshot).
+ */
+function buildBullion(
+  snap: BullionSnap | null,
+  perGramBuy: number,
+  perGramBuyback: number,
+  antamBuybackEstimate: boolean,
+  spotAt: (day: string) => number | null,
+  spotNow: number | null,
+) {
   const label = (w: number) => `${w} gram`;
-  const antam = (snap?.antam?.items ?? []).map((i) => ({
-    weight: label(i.w), weightNum: i.w, buy: i.buy, sell: r1000(perGramBuyback * i.w),
-  }));
-  const brand = (t: BTable | null | undefined) =>
-    (t?.items ?? []).filter((i) => i.sell != null).map((i) => ({
-      weight: label(i.w), weightNum: i.w, buy: i.buy, sell: i.sell as number,
-    }));
   const today = todayWIB();
+  const isStale = (d?: string | null) => !!d && daysBetween(d, today) > OFFICIAL_FRESH_DAYS;
+  const a1 = snap?.antam?.items.find((i) => i.w === 1)?.buy;
+  const antamK = isStale(snap?.antam?.day) && a1 ? perGramBuy / a1 : 1;
+  const antam = (snap?.antam?.items ?? []).map((i) => ({
+    weight: label(i.w), weightNum: i.w, buy: r1000(i.buy * antamK), sell: r1000(perGramBuyback * i.w),
+  }));
+  const spotK = (t: BTable | null | undefined) => {
+    if (!t || !isStale(t.day) || !spotNow) return 1;
+    const then = spotAt(t.day);
+    return then ? spotNow / then : 1;
+  };
+  const brand = (t: BTable | null | undefined) => {
+    const k = spotK(t);
+    return (t?.items ?? []).filter((i) => i.sell != null).map((i) => ({
+      weight: label(i.w), weightNum: i.w, buy: r1000(i.buy * k), sell: r1000((i.sell as number) * k),
+    }));
+  };
   const days = [snap?.antam?.day, snap?.galeri24?.day, snap?.ubs?.day].filter(Boolean) as string[];
-  const stale = days.length > 0 && days.some((d) => daysBetween(d, today) > OFFICIAL_FRESH_DAYS);
+  const stale = days.some((d) => isStale(d));
   return {
     bullionPrices: { Antam: antam, Galeri24: brand(snap?.galeri24), UBS: brand(snap?.ubs) },
     bullionMeta: {
@@ -389,6 +446,8 @@ function buildBullion(snap: BullionSnap | null, perGramBuyback: number, antamBuy
       ubsDay: snap?.ubs?.day ?? null,
       antamBuybackEstimate,
       stale,
+      // true bila angka tabel disesuaikan dari snapshot lama (bukan harga gerai hari ini)
+      adjusted: stale,
     },
   };
 }
@@ -412,7 +471,16 @@ async function actionData(sql: Sql) {
   const pct = (d: number, base: number) => (base ? r2((d / base) * 100) : 0);
   const baseRow = [...rows].reverse().find((r) => r.base_idr_gram != null);
   const snap = await readBullion(sql);
-  const bullion = buildBullion(snap, latest.sell, !latest.buybackManual);
+  const spotRows = rows.filter((r) => r.base_idr_gram != null);
+  const spotAt = (day: string) => {
+    let v: number | null = null;
+    for (const r of spotRows) {
+      if (r.day > day) break;
+      v = r.base_idr_gram;
+    }
+    return v;
+  };
+  const bullion = buildBullion(snap, latest.buy, latest.sell, !latest.buybackManual, spotAt, baseRow?.base_idr_gram ?? null);
 
   return {
     lastUpdated: latest.official ? `Harga per ${formatDay(latest.day)}` : formatWIB(latest.fetchedAt),
@@ -453,7 +521,7 @@ async function actionData(sql: Sql) {
 }
 
 // ---------- input manual ----------
-async function actionManual(sql: Sql, req: VercelRequest) {
+async function actionManual(sql: Sql, req: VercelRequest, who: string) {
   const body: any = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
   const has = (v: any) => v !== undefined && v !== null && v !== '';
   const buy = has(body.buy) ? Math.round(Number(body.buy)) : null;
@@ -464,12 +532,26 @@ async function actionManual(sql: Sql, req: VercelRequest) {
   if (buy != null && sell != null && sell > buy) throw new Error('Buyback tidak boleh lebih tinggi dari harga beli');
   const day = String(body.day || todayWIB());
   if (!DATE_RE.test(day)) throw new Error('Format tanggal harus YYYY-MM-DD');
-  await sql`INSERT INTO antam_prices (day, buy, buyback, origin)
-    VALUES (${day}, ${buy}, ${sell}, ${buy != null ? 'manual' : 'logammulia'})
+  if (day > todayWIB() || daysBetween(day, todayWIB()) > 30) throw new Error('Tanggal harus hari ini atau maks. 30 hari ke belakang');
+  if (buy != null && sell != null && sell / buy < 0.8) throw new Error('Buyback terlalu jauh di bawah harga beli (biasanya 90–96%)');
+  // Cek terhadap harga emas dunia hari itu agar salah ketik (kurang/lebih satu nol) tertolak.
+  const sp = await sql`SELECT base_idr_gram AS b FROM gold_prices WHERE day <= ${day}::date ORDER BY day DESC LIMIT 1`;
+  const spot = sp.length ? Number(sp[0].b) : null;
+  if (spot) {
+    if (buy != null && !(buy / spot > 0.95 && buy / spot < 1.25)) {
+      throw new Error(`Harga beli terlalu jauh dari harga emas dunia (≈${rp(spot)}/gram). Periksa lagi angkanya.`);
+    }
+    if (sell != null && !(sell / spot > 0.85 && sell / spot < 1.15)) {
+      throw new Error(`Harga buyback terlalu jauh dari harga emas dunia (≈${rp(spot)}/gram). Periksa lagi angkanya.`);
+    }
+  }
+  await sql`INSERT INTO antam_prices (day, buy, buyback, origin, entered_by)
+    VALUES (${day}, ${buy}, ${sell}, ${buy != null ? 'manual' : 'logammulia'}, ${who})
     ON CONFLICT (day) DO UPDATE SET
       buy = COALESCE(EXCLUDED.buy, antam_prices.buy),
       buyback = COALESCE(EXCLUDED.buyback, antam_prices.buyback),
       origin = CASE WHEN EXCLUDED.buy IS NOT NULL THEN 'manual' ELSE antam_prices.origin END,
+      entered_by = EXCLUDED.entered_by,
       fetched_at = now()`;
   await sql`DELETE FROM gold_settings WHERE key LIKE 'prediction:%'`;
   return { day, buy, buyback: sell };
@@ -595,9 +677,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Semua aksi butuh login Cloudflare Access (emas.adua.my.id), kecuali
   // "refresh" untuk cron harian: tanpa force, aksi itu tidak mengambil ulang
   // data yang masih baru, jadi aman dipanggil tanpa login.
+  let who = '';
   if (action !== 'refresh') {
     const auth = await verifyAccess(String(req.headers['cf-access-jwt-assertion'] || '') || undefined);
     if (!auth.ok) return res.status(auth.status).json({ success: false, error: auth.error });
+    who = auth.email.trim().toLowerCase();
   }
   try {
     const sql = getSql();
@@ -605,7 +689,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (action === 'data') {
       const data = await actionData(sql);
-      res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Cache-Control', 'private, max-age=60');
       return res.status(200).json({ success: true, data });
     }
     if (action === 'refresh') {
@@ -614,12 +698,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (action === 'predict') {
       return res.status(200).json(await actionPredict(sql, req));
     }
-    if (action === 'manual' || action === 'backfill') {
+    if (action === 'manual') {
+      // Semua member yang login (Cloudflare Access) boleh mengoreksi harga; angka divalidasi terhadap spot.
+      if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Gunakan POST' });
+      return res.status(200).json({ success: true, result: await actionManual(sql, req, isAdmin(req) ? 'admin' : who) });
+    }
+    if (action === 'backfill') {
       if (!isAdmin(req)) return res.status(401).json({ success: false, error: 'Token admin salah/tidak ada' });
-      if (action === 'manual') {
-        if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Gunakan POST' });
-        return res.status(200).json({ success: true, result: await actionManual(sql, req) });
-      }
       const days = Math.min(Math.max(parseInt(String(req.query.days || '370'), 10) || 370, 30), 1250);
       const result: Record<string, unknown> = {};
       try { result.antam = await backfillAntam(sql); } catch (e) { result.antamError = errMsg(e); }

@@ -37,7 +37,14 @@ function BullionNote({ data }: { data: GoldData }) {
         <strong className="text-slate-200">Galeri 24 dan UBS:</strong> harga gerai Galeri 24
         {m.galeri24Day ? ` (${m.galeri24Day})` : ''}, lengkap dengan buyback dari sumber.
       </p>
-      {m.stale && <p className="text-amber-300">Peringatan: sebagian data tabel sudah lebih dari 3 hari.</p>}
+      {m.adjusted ? (
+        <p className="text-amber-300">
+          Sumber tabel gramasi sedang tidak memberi data baru. Angka di tabel disesuaikan dari harga terakhir
+          {m.antamDay ? ` (${m.antamDay})` : ''} mengikuti perubahan harga emas sejak itu, jadi masih estimasi.
+        </p>
+      ) : (
+        m.stale && <p className="text-amber-300">Peringatan: sebagian data tabel sudah lebih dari 3 hari.</p>
+      )}
     </div>
   );
 }
@@ -270,7 +277,7 @@ export default function App() {
         {data.buybackIsEstimate && <span className="text-[11px] opacity-80">Buyback: estimasi</span>}
         {errorKeys.length > 0 && (
           <span className="text-[11px] text-rose-300">
-            Gangguan sumber: {errorKeys.map((k) => `${k} (${data.errors![k]})`).join('; ')}
+            {errorKeys.map((k) => data.errors![k]).join(' · ')}
           </span>
         )}
         {loadError && <span className="text-[11px] text-rose-300">Gagal memperbarui: {loadError}</span>}
